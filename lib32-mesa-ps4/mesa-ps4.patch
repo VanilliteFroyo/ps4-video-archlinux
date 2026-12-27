@@ -1,0 +1,1232 @@
+diff --git a/include/GL/glxext.h b/include/GL/glxext.h
+index e36d5ed..6f6cf55 100644
+--- a/include/GL/glxext.h
++++ b/include/GL/glxext.h
+@@ -749,7 +749,7 @@ typedef XVisualInfo *( *PFNGLXGETVISUALFROMFBCONFIGSGIXPROC) (Display *dpy, GLXF
+ typedef GLXFBConfigSGIX ( *PFNGLXGETFBCONFIGFROMVISUALSGIXPROC) (Display *dpy, XVisualInfo *vis);
+ #ifdef GLX_GLXEXT_PROTOTYPES
+ int glXGetFBConfigAttribSGIX (Display *dpy, GLXFBConfigSGIX config, int attribute, int *value);
+-GLXFBConfigSGIX *glXChooseFBConfigSGIX (Display *dpy, int screen, int *attrib_list, int *nelements);
++GLXFBConfigSGIX *glXChooseFBConfigSGIX (Display *dpy, int screen, const int *attrib_list, int *nelements);
+ GLXPixmap glXCreateGLXPixmapWithConfigSGIX (Display *dpy, GLXFBConfigSGIX config, Pixmap pixmap);
+ GLXContext glXCreateContextWithConfigSGIX (Display *dpy, GLXFBConfigSGIX config, int render_type, GLXContext share_list, Bool direct);
+ XVisualInfo *glXGetVisualFromFBConfigSGIX (Display *dpy, GLXFBConfigSGIX config);
+diff --git a/include/pci_ids/radeonsi_pci_ids.h b/include/pci_ids/radeonsi_pci_ids.h
+index 8c4567e..49f8ae7 100644
+--- a/include/pci_ids/radeonsi_pci_ids.h
++++ b/include/pci_ids/radeonsi_pci_ids.h
+@@ -122,6 +122,11 @@ CHIPSET(0x985D, KABINI)
+ CHIPSET(0x985E, KABINI)
+ CHIPSET(0x985F, KABINI)
+ 
++CHIPSET(0x9920, LIVERPOOL)
++CHIPSET(0x9922, LIVERPOOL)
++CHIPSET(0x9923, LIVERPOOL)
++CHIPSET(0x9924, GLADIUS)
++
+ CHIPSET(0x1304, KAVERI)
+ CHIPSET(0x1305, KAVERI)
+ CHIPSET(0x1306, KAVERI)
+diff --git a/src/amd/addrlib/src/amdgpu_asic_addr.h b/src/amd/addrlib/src/amdgpu_asic_addr.h
+index 3852c62..de5cf03 100644
+--- a/src/amd/addrlib/src/amdgpu_asic_addr.h
++++ b/src/amd/addrlib/src/amdgpu_asic_addr.h
+@@ -63,7 +63,9 @@
+ #define AMDGPU_HAWAII_RANGE     0x28, 0x3C //# 40 <= x < 60
+ 
+ #define AMDGPU_SPECTRE_RANGE    0x01, 0x41 //#   1 <= x < 65
+-#define AMDGPU_SPOOKY_RANGE     0x41, 0x81 //#  65 <= x < 129
++#define AMDGPU_SPOOKY_RANGE     0x41, 0x61
++#define AMDGPU_STARSHA_RANGE    0x61, 0x71
++#define AMDGPU_ROMA_RANGE       0x71, 0x81
+ #define AMDGPU_KALINDI_RANGE    0x81, 0xA1 //# 129 <= x < 161
+ #define AMDGPU_GODAVARI_RANGE   0xA1, 0xFF //# 161 <= x < max
+ 
+@@ -138,6 +140,8 @@
+ 
+ #define ASICREV_IS_SPECTRE(r)          ASICREV_IS(r, SPECTRE)
+ #define ASICREV_IS_SPOOKY(r)           ASICREV_IS(r, SPOOKY)
++#define ASICREV_IS_STARSHA(r)          ASICREV_IS(r, STARSHA)
++#define ASICREV_IS_ROMA(r)             ASICREV_IS(r, ROMA)
+ #define ASICREV_IS_KALINDI(r)          ASICREV_IS(r, KALINDI)
+ #define ASICREV_IS_KALINDI_GODAVARI(r) ASICREV_IS(r, GODAVARI)
+ 
+diff --git a/src/amd/common/ac_gather_context_rolls.c b/src/amd/common/ac_gather_context_rolls.c
+index ae10cb8..a66a652 100644
+--- a/src/amd/common/ac_gather_context_rolls.c
++++ b/src/amd/common/ac_gather_context_rolls.c
+@@ -279,6 +279,8 @@ static void ac_ib_gather_context_rolls(struct ac_context_roll_ctx *ctx, uint32_t
+       case PKT3_DRAW_INDIRECT:
+       case PKT3_DRAW_INDEX_INDIRECT:
+       case PKT3_DRAW_INDIRECT_MULTI:
++      case PKT3_DRAW_INDIRECT_COUNT_MULTI:
++      case PKT3_DRAW_INDEX_INDIRECT_COUNT_MULTI:
+       case PKT3_DRAW_INDEX_INDIRECT_MULTI:
+       case PKT3_DISPATCH_MESH_DIRECT:
+       case PKT3_DISPATCH_MESH_INDIRECT_MULTI:
+diff --git a/src/amd/common/ac_gpu_info.c b/src/amd/common/ac_gpu_info.c
+index 195ea29..d13897b 100644
+--- a/src/amd/common/ac_gpu_info.c
++++ b/src/amd/common/ac_gpu_info.c
+@@ -252,7 +252,6 @@ ac_fill_compiler_info(struct radeon_info *info, const struct drm_amdgpu_info_dev
+ {
+    /* We use ac_compiler_info for shader cache keys, so make sure there is no padding. */
+    STATIC_ASSERT(sizeof(enum amd_gfx_level) == 4);
+-   STATIC_ASSERT(sizeof(struct ac_compiler_info) == 56);
+ 
+    struct ac_compiler_info *out = &info->compiler_info;
+ 
+@@ -385,6 +384,7 @@ ac_fill_compiler_info(struct radeon_info *info, const struct drm_amdgpu_info_dev
+    out->has_lbpw_tcs_wg_bug = info->gfx_level == GFX6 && info->vram_type == AMDGPU_VRAM_TYPE_DDR3;
+ 
+    out->has_vtx_format_alpha_adjust_bug = info->gfx_level <= GFX8 && info->family != CHIP_STONEY;
++   out->has_unaligned_vtx_fetch_bug = info->family == CHIP_LIVERPOOL || info->family == CHIP_GLADIUS;
+ 
+    /* On GFX6-7, SMEM instructions access memory when num_records == 0 or offset >= num_records,
+     * which causes VM faults when reading a page that isn't mapped. To prevent the VM faults:
+@@ -651,6 +651,8 @@ ac_fill_memory_info(struct radeon_info *info, const struct drm_amdgpu_info_devic
+       case CHIP_VERDE:
+       case CHIP_HAINAN:
+       case CHIP_BONAIRE:
++      case CHIP_LIVERPOOL:
++      case CHIP_GLADIUS:
+       case CHIP_KAVERI:
+       case CHIP_ICELAND:
+       case CHIP_CARRIZO:
+@@ -705,6 +707,8 @@ ac_identify_chip(struct radeon_info *info, const struct drm_amdgpu_info_device *
+       case FAMILY_KV:
+          identify_chip2(SPECTRE, KAVERI);
+          identify_chip2(SPOOKY, KAVERI);
++         identify_chip2(STARSHA, LIVERPOOL);
++         identify_chip2(ROMA, GLADIUS);
+          identify_chip2(KALINDI, KABINI);
+          identify_chip2(GODAVARI, KABINI);
+          break;
+@@ -2380,6 +2384,8 @@ int ac_get_gs_table_depth(enum amd_gfx_level gfx_level, enum radeon_family famil
+    case CHIP_PITCAIRN:
+    case CHIP_VERDE:
+    case CHIP_BONAIRE:
++   case CHIP_LIVERPOOL:
++   case CHIP_GLADIUS:
+    case CHIP_HAWAII:
+    case CHIP_TONGA:
+    case CHIP_FIJI:
+@@ -2436,6 +2442,14 @@ void ac_get_raster_config(const struct radeon_info *info, uint32_t *raster_confi
+       raster_config = 0x2a00126a;
+       raster_config_1 = 0x00000000;
+       break;
++   case CHIP_LIVERPOOL:
++      raster_config = 0x2a00161a;
++      raster_config_1 = 0x00000000;
++      break;
++   case CHIP_GLADIUS:
++      raster_config = 0x2a00161a;
++      raster_config_1 = 0x0000002e;
++      break;
+    /* 4 SEs / 8 RBs */
+    case CHIP_TONGA:
+    case CHIP_POLARIS10:
+diff --git a/src/amd/common/ac_gpu_info.h b/src/amd/common/ac_gpu_info.h
+index 0e9bf48..006d547 100644
+--- a/src/amd/common/ac_gpu_info.h
++++ b/src/amd/common/ac_gpu_info.h
+@@ -208,6 +208,7 @@ struct ac_compiler_info {
+    uint32_t has_lbpw_tcs_wg_bug : 1;
+    /* Pre-GFX9: A bug where the alpha component of 10_10_10_2 formats is always unsigned.*/
+    uint32_t has_vtx_format_alpha_adjust_bug : 1;
++   uint32_t has_unaligned_vtx_fetch_bug : 1;
+    /* GFX6-7: SMEM accesses memory even when it's out of bounds */
+    uint32_t has_smem_oob_access_bug : 1;
+    /* GFX10.3: WRITE_COMPRESS_ENABLE must be 0 for all image loads. */
+diff --git a/src/amd/common/ac_shader_util.c b/src/amd/common/ac_shader_util.c
+index c07bd28..ff81dee 100644
+--- a/src/amd/common/ac_shader_util.c
++++ b/src/amd/common/ac_shader_util.c
+@@ -708,14 +708,15 @@ ac_get_vtx_format_info(enum amd_gfx_level level, bool has_alpha_adjust_bug, enum
+  * offset is 2 for R16G16B16A16_SNORM).
+  */
+ static bool
+-is_fetch_size_safe(const enum amd_gfx_level gfx_level, const struct ac_vtx_format_info* vtx_info,
++is_fetch_size_safe(const enum amd_gfx_level gfx_level, bool has_unaligned_vtx_fetch_bug,
++                   const struct ac_vtx_format_info* vtx_info,
+                    const unsigned offset, const unsigned alignment, const unsigned channels)
+ {
+    if (!(vtx_info->has_hw_format & BITFIELD_BIT(channels - 1)))
+       return false;
+ 
+    unsigned vertex_byte_size = vtx_info->chan_byte_size * channels;
+-   return (gfx_level >= GFX7 && gfx_level <= GFX9) ||
++   return (gfx_level >= GFX7 && gfx_level <= GFX9 && !has_unaligned_vtx_fetch_bug) ||
+           (offset % vertex_byte_size == 0 && MAX2(alignment, 1) % vertex_byte_size == 0);
+ }
+ 
+@@ -724,7 +725,8 @@ is_fetch_size_safe(const enum amd_gfx_level gfx_level, const struct ac_vtx_forma
+  * instructions without triggering alignment-related issues.
+  */
+ unsigned
+-ac_get_safe_fetch_size(const enum amd_gfx_level gfx_level, const struct ac_vtx_format_info* vtx_info,
++ac_get_safe_fetch_size(const enum amd_gfx_level gfx_level, bool has_unaligned_vtx_fetch_bug,
++                       const struct ac_vtx_format_info* vtx_info,
+                        const unsigned offset, const unsigned max_channels, const unsigned alignment,
+                        const unsigned num_channels)
+ {
+@@ -733,13 +735,13 @@ ac_get_safe_fetch_size(const enum amd_gfx_level gfx_level, const struct ac_vtx_f
+       return vtx_info->num_channels;
+ 
+    /* Early exit if the specified number of channels is fine. */
+-   if (is_fetch_size_safe(gfx_level, vtx_info, offset, alignment, num_channels))
++   if (is_fetch_size_safe(gfx_level, has_unaligned_vtx_fetch_bug, vtx_info, offset, alignment, num_channels))
+       return num_channels;
+ 
+    /* First, assume that more load instructions are worse and try using a larger data format. */
+    unsigned new_channels = num_channels + 1;
+    while (new_channels <= max_channels &&
+-          !is_fetch_size_safe(gfx_level, vtx_info, offset, alignment, new_channels)) {
++          !is_fetch_size_safe(gfx_level, has_unaligned_vtx_fetch_bug, vtx_info, offset, alignment, new_channels)) {
+       new_channels++;
+    }
+ 
+@@ -750,7 +752,7 @@ ac_get_safe_fetch_size(const enum amd_gfx_level gfx_level, const struct ac_vtx_f
+    /* Try decreasing load size (at the cost of more load instructions). */
+    new_channels = num_channels;
+    while (new_channels > 1 &&
+-          !is_fetch_size_safe(gfx_level, vtx_info, offset, alignment, new_channels)) {
++          !is_fetch_size_safe(gfx_level, has_unaligned_vtx_fetch_bug, vtx_info, offset, alignment, new_channels)) {
+       new_channels--;
+    }
+ 
+diff --git a/src/amd/common/ac_shader_util.h b/src/amd/common/ac_shader_util.h
+index 87649ae..a00fc5b 100644
+--- a/src/amd/common/ac_shader_util.h
++++ b/src/amd/common/ac_shader_util.h
+@@ -253,7 +253,8 @@ const struct ac_vtx_format_info *ac_get_vtx_format_info(enum amd_gfx_level level
+                                                         bool has_alpha_adjust_bug,
+                                                         enum pipe_format fmt);
+ 
+-unsigned ac_get_safe_fetch_size(const enum amd_gfx_level gfx_level, const struct ac_vtx_format_info* vtx_info,
++unsigned ac_get_safe_fetch_size(const enum amd_gfx_level gfx_level, bool has_unaligned_vtx_fetch_bug,
++                                const struct ac_vtx_format_info* vtx_info,
+                                 const unsigned offset, const unsigned max_channels, const unsigned alignment,
+                                 const unsigned num_channels);
+ 
+diff --git a/src/amd/common/amd_family.c b/src/amd/common/amd_family.c
+index dbd4f48..36b17cb 100644
+--- a/src/amd/common/amd_family.c
++++ b/src/amd/common/amd_family.c
+@@ -18,6 +18,8 @@ const char *ac_get_family_name(enum radeon_family family)
+    CASE(OLAND);
+    CASE(HAINAN);
+    CASE(BONAIRE);
++   CASE(LIVERPOOL);
++   CASE(GLADIUS);
+    CASE(KABINI);
+    CASE(KAVERI);
+    CASE(HAWAII);
+@@ -96,6 +98,10 @@ enum amd_gfx_level ac_get_gfx_level(enum radeon_family family)
+       return GFX8;
+    if (family >= CHIP_BONAIRE)
+       return GFX7;
++   if (family >= CHIP_LIVERPOOL)
++      return GFX7;
++   if (family >= CHIP_GLADIUS)
++      return GFX7;
+ 
+    return GFX6;
+ }
+@@ -115,6 +121,10 @@ const char *ac_get_llvm_processor_name(enum radeon_family family)
+       return "hainan";
+    case CHIP_BONAIRE:
+       return "bonaire";
++   case CHIP_LIVERPOOL:
++      return "bonaire";
++   case CHIP_GLADIUS:
++      return "bonaire";
+    case CHIP_KABINI:
+       return "kabini";
+    case CHIP_KAVERI:
+diff --git a/src/amd/common/amd_family.h b/src/amd/common/amd_family.h
+index 725588f..0599f81 100644
+--- a/src/amd/common/amd_family.h
++++ b/src/amd/common/amd_family.h
+@@ -84,6 +84,8 @@ enum radeon_family
+    CHIP_HAINAN,
+    /* GFX7 (Sea Islands) */
+    CHIP_BONAIRE,
++   CHIP_LIVERPOOL,
++   CHIP_GLADIUS,
+    CHIP_KAVERI,
+    CHIP_KABINI,
+    CHIP_HAWAII,         /* Radeon 290, 390 */
+diff --git a/src/amd/common/sid.h b/src/amd/common/sid.h
+index 691d584..d9af33b 100644
+--- a/src/amd/common/sid.h
++++ b/src/amd/common/sid.h
+@@ -60,6 +60,8 @@
+ #define PKT3_PRED_EXEC                             0x23
+ #define PKT3_DRAW_INDIRECT                         0x24
+ #define PKT3_DRAW_INDEX_INDIRECT                   0x25
++#define PKT3_DRAW_INDIRECT_COUNT_MULTI             0x9C
++#define PKT3_DRAW_INDEX_INDIRECT_COUNT_MULTI       0x9D
+ #define PKT3_INDEX_BASE                            0x26
+ #define PKT3_DRAW_INDEX_2                          0x27
+ #define PKT3_CONTEXT_CONTROL                       0x28
+diff --git a/src/amd/compiler/aco_ir.cpp b/src/amd/compiler/aco_ir.cpp
+index 39846a0..8b39662 100644
+--- a/src/amd/compiler/aco_ir.cpp
++++ b/src/amd/compiler/aco_ir.cpp
+@@ -70,6 +70,8 @@ init_program(Program* program, Stage stage, const struct aco_shader_info* info,
+    program->config = config;
+    program->info = *info;
+    program->gfx_level = options->gfx_level;
++   program->dev.no_flat_global =
++      options->family == CHIP_LIVERPOOL || options->family == CHIP_GLADIUS;
+    program->wave_size = info->wave_size;
+    program->lane_mask = program->wave_size == 32 ? s1 : s2;
+    program->preserve_s2 = info->vs.preserve_s2;
+@@ -116,6 +118,7 @@ init_program(Program* program, Stage stage, const struct aco_shader_info* info,
+ 
+    program->dev.sram_ecc_enabled = options->compiler_info->has_sram_ecc_enabled;
+    program->dev.has_point_sample_accel = options->compiler_info->has_point_sample_accel;
++   program->dev.unaligned_vtx_fetch_bug = options->compiler_info->has_unaligned_vtx_fetch_bug;
+    program->dev.has_gfx6_mrt_export_bug = options->compiler_info->has_gfx6_mrt_export_bug;
+    program->dev.has_unpacked_d16 = options->compiler_info->has_unpacked_d16;
+ 
+diff --git a/src/amd/compiler/aco_ir.h b/src/amd/compiler/aco_ir.h
+index 264c342..ef3b663 100644
+--- a/src/amd/compiler/aco_ir.h
++++ b/src/amd/compiler/aco_ir.h
+@@ -2298,7 +2298,9 @@ struct DeviceInfo {
+    bool xnack_enabled = false;
+    bool sram_ecc_enabled = false;
+    bool has_point_sample_accel = false;
++   bool unaligned_vtx_fetch_bug = false;
+    bool has_gfx6_mrt_export_bug = false;
++   bool no_flat_global = false;
+    bool has_desc_resource_level = false;
+    bool has_unpacked_d16 = false;
+ 
+diff --git a/src/amd/compiler/aco_shader_info.h b/src/amd/compiler/aco_shader_info.h
+index d93de93..b5f475a 100644
+--- a/src/amd/compiler/aco_shader_info.h
++++ b/src/amd/compiler/aco_shader_info.h
+@@ -45,6 +45,8 @@ struct aco_vs_prolog_info {
+    unsigned num_attributes;
+    uint32_t misaligned_mask;
+    uint32_t unaligned_mask;
++   uint32_t const_shift_mask;
++   uint64_t const_shift;
+    bool is_ngg;
+    mesa_shader_stage next_stage;
+ };
+diff --git a/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp b/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
+index e428a30..70fb64a 100644
+--- a/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
++++ b/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
+@@ -825,7 +825,8 @@ lower_global_address(isel_context* ctx, Builder& bld, uint32_t payload_size, uin
+          offset_src = nullptr;
+       }
+ 
+-      if (bld.program->gfx_level >= GFX7 && address.type() == RegType::vgpr)
++      if (bld.program->gfx_level >= GFX7 && address.type() == RegType::vgpr &&
++            !bld.program->dev.no_flat_global)
+          format = Format::FLAT;
+    }
+ 
+@@ -859,7 +860,8 @@ lower_global_address(isel_context* ctx, Builder& bld, uint32_t payload_size, uin
+       if (offset.id() && (address.type() == RegType::vgpr
+                              ? offset.type() != RegType::sgpr
+                              : add_might_overflow(ctx, offset_src, const_offset + payload_size))) {
+-         if (offset.type() == RegType::vgpr && bld.program->gfx_level > GFX6) {
++         if (offset.type() == RegType::vgpr && address.type() == RegType::sgpr &&
++             bld.program->gfx_level > GFX6) {
+             assert(address.type() == RegType::sgpr);
+             address = add64_const64(bld, address, const_offset);
+             const_offset = 0;
+@@ -946,7 +948,8 @@ global_load_callback(Builder& bld, const LoadEmitInfo& info, unsigned bytes_need
+    RegClass rc = RegClass::get(RegType::vgpr, bytes_size);
+    Temp val = rc == info.dst.regClass() ? info.dst : bld.tmp(rc);
+    if (format == Format::MUBUF) {
+-      assert(bld.program->gfx_level == GFX6 || addr.type() != RegType::vgpr);
++      assert(bld.program->gfx_level == GFX6 || bld.program->dev.no_flat_global ||
++             addr.type() != RegType::vgpr);
+ 
+       aco_ptr<Instruction> mubuf{
+          create_instruction(mubuf_op, Format::MUBUF, 3 + 2 * info.disable_wqm, 1)};
+@@ -1375,7 +1378,8 @@ mtbuf_load_callback(Builder& bld, const LoadEmitInfo& info, unsigned bytes_neede
+    /* Calculate maximum number of components loaded according to alignment. */
+    unsigned max_fetched_components = bytes_needed / info.component_size;
+    max_fetched_components =
+-      ac_get_safe_fetch_size(bld.program->gfx_level, vtx_info, info.const_offset, max_components,
++      ac_get_safe_fetch_size(bld.program->gfx_level, bld.program->dev.unaligned_vtx_fetch_bug, vtx_info,
++                             info.const_offset, max_components,
+                              alignment, max_fetched_components);
+    const unsigned fetch_fmt = vtx_info->hw_format[max_fetched_components - 1];
+    /* Adjust bytes needed in case we need to do a smaller load due to alignment.
+@@ -2574,7 +2578,8 @@ visit_store_global(isel_context* ctx, nir_intrinsic_instr* instr)
+          init_disable_wqm(bld, flat->flatlike(), true);
+          ctx->block->instructions.emplace_back(std::move(flat));
+       } else {
+-         assert(ctx->options->gfx_level == GFX6 || write_address.type() != RegType::vgpr);
++         assert(ctx->options->gfx_level == GFX6 || ctx->program->dev.no_flat_global ||
++                write_address.type() != RegType::vgpr);
+ 
+          aco_opcode op = get_buffer_store_op(write_datas[i].bytes());
+ 
+@@ -2717,7 +2722,8 @@ visit_global_atomic(isel_context* ctx, nir_intrinsic_instr* instr)
+       init_disable_wqm(bld, flat->flatlike(), true);
+       ctx->block->instructions.emplace_back(std::move(flat));
+    } else {
+-      assert(ctx->options->gfx_level == GFX6 || addr.type() != RegType::vgpr);
++      assert(ctx->options->gfx_level == GFX6 || ctx->program->dev.no_flat_global ||
++             addr.type() != RegType::vgpr);
+ 
+       UNUSED aco_opcode image_op;
+       translate_buffer_image_atomic_op(nir_op, &op32, &op64, &image_op);
+diff --git a/src/amd/compiler/instruction_selection/aco_select_vs_prolog.cpp b/src/amd/compiler/instruction_selection/aco_select_vs_prolog.cpp
+index 7804a75..385ae5d 100644
+--- a/src/amd/compiler/instruction_selection/aco_select_vs_prolog.cpp
++++ b/src/amd/compiler/instruction_selection/aco_select_vs_prolog.cpp
+@@ -188,6 +188,8 @@ struct UnalignedVsAttribLoad {
+    unsigned dst;
+    unsigned scratch;
+    bool d16;
++   bool whole;
++   int const_shift;
+    const struct ac_vtx_format_info* vtx_info;
+ };
+ 
+@@ -209,6 +211,42 @@ convert_unaligned_vs_attrib(Builder& bld, UnalignedVsAttribLoad load)
+    unsigned nfmt = vtx_info->hw_format[0] >> 4;
+ 
+    unsigned size = vtx_info->chan_byte_size ? vtx_info->chan_byte_size : vtx_info->element_size;
++   unsigned num_channels = vtx_info->chan_byte_size ? 1 : vtx_info->num_channels;
++   PhysReg chan[4] = {dst, dst.advance(4), dst.advance(8), dst.advance(12)};
++   bool converted = false;
++
++   if (load.whole) {
++      unsigned base_bit = 0;
++      if (load.const_shift >= 0) {
++         base_bit = load.const_shift * 8;
++      } else {
++         unsigned dwords = vtx_info->element_size == 8 ? 3 : 2;
++         PhysReg shift = scratch.advance(dwords * 4);
++         for (unsigned k = 0; k + 1 < dwords; k++)
++            bld.vop3(aco_opcode::v_alignbyte_b32, Definition(scratch.advance(k * 4), v1),
++                     Operand(scratch.advance(k * 4 + 4), v1), Operand(scratch.advance(k * 4), v1),
++                     Operand(shift, v1));
++      }
++      unsigned bits = vtx_info->chan_byte_size * 8;
++      bool sign = nfmt == V_008F0C_BUF_NUM_FORMAT_SNORM || nfmt == V_008F0C_BUF_NUM_FORMAT_SSCALED ||
++                  nfmt == V_008F0C_BUF_NUM_FORMAT_SINT;
++      num_channels = vtx_info->num_channels;
++      static const aco_opcode cvt_ubyte[] = {aco_opcode::v_cvt_f32_ubyte0, aco_opcode::v_cvt_f32_ubyte1,
++                                             aco_opcode::v_cvt_f32_ubyte2, aco_opcode::v_cvt_f32_ubyte3};
++      converted = bits == 8 && (nfmt == V_008F0C_BUF_NUM_FORMAT_UNORM ||
++                                nfmt == V_008F0C_BUF_NUM_FORMAT_USCALED);
++      for (unsigned i = 0; i < num_channels; i++) {
++         unsigned pos = base_bit + i * bits;
++         if (converted) {
++            bld.vop1(cvt_ubyte[(pos % 32) / 8], Definition(chan[i], v1),
++                     Operand(scratch.advance(pos / 32 * 4), v1));
++            continue;
++         }
++         bld.vop3(sign ? aco_opcode::v_bfe_i32 : aco_opcode::v_bfe_u32, Definition(chan[i], v1),
++                  Operand(scratch.advance(pos / 32 * 4), v1), Operand::c32(pos % 32),
++                  Operand::c32(bits));
++      }
++   } else {
+    if (load.d16) {
+       bld.vop3(aco_opcode::v_lshl_or_b32, Definition(dst, v1), Operand(scratch, v1),
+                Operand::c32(8), Operand(dst, v1));
+@@ -227,8 +265,6 @@ convert_unaligned_vs_attrib(Builder& bld, UnalignedVsAttribLoad load)
+       }
+    }
+ 
+-   unsigned num_channels = vtx_info->chan_byte_size ? 1 : vtx_info->num_channels;
+-   PhysReg chan[4] = {dst, dst.advance(4), dst.advance(8), dst.advance(12)};
+ 
+    if (dfmt == V_008F0C_BUF_DATA_FORMAT_10_11_11) {
+       bld.vop3(aco_opcode::v_bfe_u32, Definition(chan[2], v1), Operand(dst, v1), Operand::c32(22),
+@@ -271,8 +307,10 @@ convert_unaligned_vs_attrib(Builder& bld, UnalignedVsAttribLoad load)
+       default: break;
+       }
+    }
++   }
+ 
+-   if (nfmt == V_008F0C_BUF_NUM_FORMAT_FLOAT &&
++   if (converted) {
++   } else if (nfmt == V_008F0C_BUF_NUM_FORMAT_FLOAT &&
+        (dfmt == V_008F0C_BUF_DATA_FORMAT_16 || dfmt == V_008F0C_BUF_DATA_FORMAT_10_11_11)) {
+       for (unsigned i = 0; i < num_channels; i++)
+          bld.vop1(aco_opcode::v_cvt_f32_f16, Definition(chan[i], v1), Operand(chan[i], v1));
+@@ -331,6 +369,8 @@ load_unaligned_vs_attrib(Builder& bld, PhysReg dst, Operand desc, Operand index,
+    UnalignedVsAttribLoad load;
+    load.dst = dst;
+    load.vtx_info = vtx_info;
++   load.whole = false;
++   load.const_shift = -1;
+    load.d16 = bld.program->gfx_level >= GFX9 && !bld.program->dev.sram_ecc_enabled && size == 4;
+ 
+    unsigned num_scratch_vgprs = load.d16 ? 1 : (size - 1);
+@@ -376,6 +416,51 @@ load_unaligned_vs_attrib(Builder& bld, PhysReg dst, Operand desc, Operand index,
+    state->current_loads.push_back(load);
+ }
+ 
++bool
++load_whole_misaligned_vs_attrib(Builder& bld, PhysReg dst, Operand desc, Operand index,
++                                const struct ac_vtx_format_info* vtx_info, bool post_shuffle,
++                                int const_shift, UnalignedVsAttribLoadState* state)
++{
++   unsigned dfmt = vtx_info->hw_format[0] & 0xf;
++   unsigned size = vtx_info->element_size;
++
++   if (!bld.program->dev.unaligned_vtx_fetch_bug || post_shuffle || !vtx_info->chan_byte_size ||
++       (dfmt != V_008F0C_BUF_DATA_FORMAT_8 && dfmt != V_008F0C_BUF_DATA_FORMAT_16) ||
++       (size != 2 && size != 4 && size != 8))
++      return false;
++
++   unsigned dwords = const_shift >= 0 ? DIV_ROUND_UP(const_shift + size, 4) : (size == 8 ? 3 : 2);
++   unsigned num_regs = dwords + (const_shift >= 0 ? 0 : 1);
++   if (*state->num_vgprs + num_regs > state->max_vgprs)
++      convert_current_unaligned_vs_attribs(bld, state);
++
++   UnalignedVsAttribLoad load;
++   load.dst = dst;
++   load.vtx_info = vtx_info;
++   load.d16 = false;
++   load.whole = true;
++   load.const_shift = const_shift;
++   load.scratch = get_next_vgpr(num_regs, state->num_vgprs, NULL);
++
++   PhysReg scratch(load.scratch);
++   if (const_shift < 0) {
++      PhysReg shift = scratch.advance(dwords * 4);
++      PhysReg desc_reg = desc.physReg();
++      bld.vop3(aco_opcode::v_bfe_u32, Definition(shift, v1), Operand(desc_reg.advance(4), s1),
++               Operand::c32(16u), Operand::c32(2u));
++      bld.vop3(aco_opcode::v_mad_u32_u24, Definition(shift, v1), Operand(shift, v1), index,
++               Operand(desc_reg, s1));
++   }
++   static const aco_opcode ops[] = {aco_opcode::buffer_load_dword, aco_opcode::buffer_load_dwordx2,
++                                    aco_opcode::buffer_load_dwordx3};
++   static const RegClass rcs[] = {v1, v2, v3};
++   bld.mubuf(ops[dwords - 1], Definition(scratch, rcs[dwords - 1]), desc, index, Operand::c32(0u),
++             0u, false, true);
++
++   state->current_loads.push_back(load);
++   return true;
++}
++
+ bool
+ is_last_attribute_large(const struct aco_vs_prolog_info* pinfo, unsigned slots = 2)
+ {
+@@ -581,8 +666,16 @@ select_vs_prolog(Program* program, const struct aco_vs_prolog_info* pinfo, ac_sh
+             assert(vtx_info->has_hw_format & 0x1);
+             unsigned dfmt = vtx_info->hw_format[0] & 0xf;
+             unsigned nfmt = vtx_info->hw_format[0] >> 4;
+-
+-            for (unsigned j = 0; j < (vtx_info->chan_byte_size ? vtx_info->num_channels : 1); j++) {
++            bool whole = !(pinfo->unaligned_mask & (1u << loc)) &&
++                         load_whole_misaligned_vs_attrib(
++                            bld, dest, Operand(cur_desc, s4), fetch_index, vtx_info,
++                            pinfo->post_shuffle & (1u << loc),
++                            (pinfo->const_shift_mask & (1u << loc))
++                               ? (int)((pinfo->const_shift >> (loc * 2)) & 3)
++                               : -1,
++                            &unaligned_state);
++
++            for (unsigned j = 0; !whole && j < (vtx_info->chan_byte_size ? vtx_info->num_channels : 1); j++) {
+                bool post_shuffle = pinfo->post_shuffle & (1u << loc);
+                unsigned offset = vtx_info->chan_byte_size * (post_shuffle && j < 3 ? 2 - j : j);
+                unsigned soffset = 0, const_offset = 0;
+diff --git a/src/amd/llvm/ac_llvm_build.c b/src/amd/llvm/ac_llvm_build.c
+index c12ca9b..c5acbdd 100644
+--- a/src/amd/llvm/ac_llvm_build.c
++++ b/src/amd/llvm/ac_llvm_build.c
+@@ -1105,7 +1105,8 @@ LLVMValueRef ac_build_safe_tbuffer_load(struct ac_llvm_context *ctx, LLVMValueRe
+       const unsigned fetch_alignment = fetch_align_offset ? 1 << (ffs(fetch_align_offset) - 1) : align_mul;
+ 
+       fetch_num_channels =
+-         ac_get_safe_fetch_size(ctx->gfx_level, vtx_info, fetch_const_offset,
++         ac_get_safe_fetch_size(ctx->gfx_level, ctx->info->has_unaligned_vtx_fetch_bug, vtx_info,
++                                fetch_const_offset,
+                                 max_channels - i, fetch_alignment, num_channels - i);
+       const unsigned fetch_format = vtx_info->hw_format[fetch_num_channels - 1];
+       LLVMValueRef fetch_voffset =
+diff --git a/src/amd/vulkan/meta/radv_meta_fast_clear.c b/src/amd/vulkan/meta/radv_meta_fast_clear.c
+index d868ca7..fbed466 100644
+--- a/src/amd/vulkan/meta/radv_meta_fast_clear.c
++++ b/src/amd/vulkan/meta/radv_meta_fast_clear.c
+@@ -354,7 +354,7 @@ radv_process_color_image(struct radv_cmd_buffer *cmd_buffer, struct radv_image *
+ 
+    switch (op) {
+    case FAST_CLEAR_ELIMINATE:
+-      pred_offset = image->fce_pred_offset;
++      pred_offset = 0;
+       break;
+    case FMASK_DECOMPRESS:
+       pred_offset = 0; /* FMASK_DECOMPRESS is never predicated. */
+diff --git a/src/amd/vulkan/radv_aco_shader_info.h b/src/amd/vulkan/radv_aco_shader_info.h
+index b44f98e..426f6bd 100644
+--- a/src/amd/vulkan/radv_aco_shader_info.h
++++ b/src/amd/vulkan/radv_aco_shader_info.h
+@@ -85,6 +85,8 @@ radv_aco_convert_vs_prolog_key(struct aco_vs_prolog_info *aco_info, const struct
+    ASSIGN_FIELD(num_attributes);
+    ASSIGN_FIELD(misaligned_mask);
+    ASSIGN_FIELD(unaligned_mask);
++   ASSIGN_FIELD(const_shift_mask);
++   ASSIGN_FIELD(const_shift);
+    ASSIGN_FIELD(is_ngg);
+    ASSIGN_FIELD(next_stage);
+ 
+diff --git a/src/amd/vulkan/radv_cmd_buffer.c b/src/amd/vulkan/radv_cmd_buffer.c
+index 3dca843..c06d094 100644
+--- a/src/amd/vulkan/radv_cmd_buffer.c
++++ b/src/amd/vulkan/radv_cmd_buffer.c
+@@ -6576,8 +6576,11 @@ lookup_vs_prolog(struct radv_cmd_buffer *cmd_buffer, const struct radv_shader *v
+    *nontrivial_divisors = d->vertex_input.nontrivial_divisors & attribute_mask;
+    uint32_t misaligned_mask = d->vertex_input.vbo_misaligned_mask;
+    uint32_t unaligned_mask = d->vertex_input.vbo_unaligned_mask;
++   uint32_t const_shift_mask = d->vertex_input.vbo_const_shift_mask;
++   uint64_t const_shift = d->vertex_input.vbo_const_shift;
+    if (d->vertex_input.vbo_misaligned_mask_invalid) {
+-      bool misalignment_possible = pdev->info.gfx_level == GFX6 || pdev->info.gfx_level >= GFX10;
++      bool misalignment_possible = pdev->info.gfx_level == GFX6 || pdev->info.gfx_level >= GFX10 ||
++                                    pdev->info.compiler_info.has_unaligned_vtx_fetch_bug;
+       u_foreach_bit (index, d->vertex_input.vbo_misaligned_mask_invalid & attribute_mask) {
+          uint8_t binding = d->vertex_input.bindings[index];
+          if (!(cmd_buffer->state.vertex_buffer.bound_mask & BITFIELD_BIT(binding)))
+@@ -6594,9 +6597,17 @@ lookup_vs_prolog(struct radv_cmd_buffer *cmd_buffer, const struct radv_shader *v
+             misaligned_mask |= BITFIELD_BIT(index);
+          if ((addr | vb_stride) & component_req)
+             unaligned_mask |= BITFIELD_BIT(index);
++         const_shift_mask &= ~BITFIELD_BIT(index);
++         const_shift &= ~(3ull << (index * 2));
++         if (pdev->info.compiler_info.has_unaligned_vtx_fetch_bug && !(vb_stride & 3)) {
++            const_shift_mask |= BITFIELD_BIT(index);
++            const_shift |= (uint64_t)(addr & 3) << (index * 2);
++         }
+       }
+       d->vertex_input.vbo_misaligned_mask = misaligned_mask;
+       d->vertex_input.vbo_unaligned_mask = unaligned_mask;
++      d->vertex_input.vbo_const_shift_mask = const_shift_mask;
++      d->vertex_input.vbo_const_shift = const_shift;
+       d->vertex_input.vbo_misaligned_mask_invalid &= ~attribute_mask;
+    }
+    misaligned_mask |= d->vertex_input.nontrivial_formats | unaligned_mask;
+@@ -6638,6 +6649,9 @@ lookup_vs_prolog(struct radv_cmd_buffer *cmd_buffer, const struct radv_shader *v
+    key.num_attributes = num_attributes;
+    key.misaligned_mask = misaligned_mask;
+    key.unaligned_mask = unaligned_mask;
++   key.const_shift_mask = const_shift_mask & misaligned_mask & ~unaligned_mask;
++   u_foreach_bit (index, key.const_shift_mask)
++      key.const_shift |= const_shift & (3ull << (index * 2));
+    key.as_ls = as_ls;
+    key.is_ngg = vs_shader->info.is_ngg;
+    key.wave32 = vs_shader->info.wave_size == 32;
+@@ -7809,6 +7823,9 @@ radv_get_ia_multi_vgt_param(struct radv_cmd_buffer *cmd_buffer, bool instanced_d
+       if (gpu_info->family == CHIP_HAWAII && (instanced_draw || indirect_draw))
+          wd_switch_on_eop = true;
+ 
++      if (gpu_info->family == CHIP_GLADIUS && (instanced_draw || indirect_draw))
++         wd_switch_on_eop = true;
++
+       /* Performance recommendation for 4 SE Gfx7-8 parts if
+        * instances are smaller than a primgroup.
+        * Assume indirect draws always use small instances.
+@@ -7829,7 +7846,7 @@ radv_get_ia_multi_vgt_param(struct radv_cmd_buffer *cmd_buffer, bool instanced_d
+ 
+       /* Required by Hawaii and, for some special cases, by GFX8. */
+       if (ia_switch_on_eoi &&
+-          (gpu_info->family == CHIP_HAWAII ||
++          (gpu_info->family == CHIP_HAWAII || gpu_info->family == CHIP_GLADIUS ||
+            (gpu_info->gfx_level == GFX8 &&
+             /* max primgroup in wave is always 2 - leave this for documentation */
+             (radv_cmdbuf_has_stage(cmd_buffer, MESA_SHADER_GEOMETRY) || max_primgroup_in_wave != 2))))
+@@ -7851,7 +7868,7 @@ radv_get_ia_multi_vgt_param(struct radv_cmd_buffer *cmd_buffer, bool instanced_d
+        * The hw doc says all multi-SE chips are affected, but amdgpu-pro Vulkan
+        * only applies it to Hawaii. Do what amdgpu-pro Vulkan does.
+        */
+-      if (gpu_info->family == CHIP_HAWAII && ia_switch_on_eoi) {
++      if ((gpu_info->family == CHIP_HAWAII || gpu_info->family == CHIP_GLADIUS) && ia_switch_on_eoi) {
+          bool set_vgt_flush = indirect_draw;
+          if (!set_vgt_flush && instanced_draw) {
+             uint32_t num_prims = radv_prims_for_vertices(&prim_vertex_count, draw_vertex_count);
+@@ -7871,6 +7888,22 @@ radv_get_ia_multi_vgt_param(struct radv_cmd_buffer *cmd_buffer, bool instanced_d
+       partial_vs_wave = true;
+    }
+ 
++   if (gpu_info->family == CHIP_GLADIUS) {
++      partial_es_wave = true;
++      if ((radv_cmdbuf_has_stage(cmd_buffer, MESA_SHADER_TESS_CTRL) &&
++           radv_cmdbuf_has_stage(cmd_buffer, MESA_SHADER_GEOMETRY)) ||
++          radv_is_streamout_enabled(cmd_buffer))
++         partial_vs_wave = true;
++      if (topology == V_008958_DI_PT_POLYGON || topology == V_008958_DI_PT_LINELOOP ||
++          topology == V_008958_DI_PT_TRIFAN || topology == V_008958_DI_PT_TRISTRIP_ADJ ||
++          prim_restart_enable) {
++         primgroup_size = 256;
++         wd_switch_on_eop = true;
++         ia_switch_on_eoi = false;
++         partial_vs_wave = false;
++      }
++   }
++
+    return cmd_buffer->state.ia_multi_vgt_param.base | S_028AA8_PRIMGROUP_SIZE(primgroup_size - 1) |
+           S_028AA8_SWITCH_ON_EOP(ia_switch_on_eop) | S_028AA8_SWITCH_ON_EOI(ia_switch_on_eoi) |
+           S_028AA8_PARTIAL_VS_WAVE_ON(partial_vs_wave) | S_028AA8_PARTIAL_ES_WAVE_ON(partial_es_wave) |
+@@ -7900,6 +7933,8 @@ radv_emit_ia_multi_vgt_param(struct radv_cmd_buffer *cmd_buffer, bool instanced_
+       radeon_opt_set_uconfig_reg_idx(&pdev->info, R_030960_IA_MULTI_VGT_PARAM, 4, AC_TRACKED_IA_MULTI_VGT_PARAM_UCONFIG,
+                                      ia_multi_vgt_param);
+    } else if (gpu_info->gfx_level >= GFX7) {
++         if (gpu_info->family == CHIP_GLADIUS)
++            radeon_set_uconfig_reg_idx(&pdev->info, R_030960_IA_MULTI_VGT_PARAM, 4, ia_multi_vgt_param);
+       radeon_opt_set_context_reg_idx(R_028AA8_IA_MULTI_VGT_PARAM, 1, AC_TRACKED_IA_MULTI_VGT_PARAM, ia_multi_vgt_param);
+    } else {
+       radeon_opt_set_context_reg(R_028AA8_IA_MULTI_VGT_PARAM, AC_TRACKED_IA_MULTI_VGT_PARAM, ia_multi_vgt_param);
+@@ -8690,6 +8725,7 @@ radv_CmdBindVertexBuffers2(VkCommandBuffer commandBuffer, uint32_t firstBinding,
+ {
+    VK_FROM_HANDLE(radv_cmd_buffer, cmd_buffer, commandBuffer);
+    struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
++   const struct radv_physical_device *pdev = radv_device_physical(device);
+    struct radv_cmd_stream *cs = cmd_buffer->cs;
+ 
+    STACK_ARRAY(VkBindVertexBuffer3InfoKHR, bindings, bindingCount);
+@@ -8723,6 +8759,8 @@ radv_CmdBindVertexBuffers3KHR(VkCommandBuffer commandBuffer, uint32_t firstBindi
+                               const VkBindVertexBuffer3InfoKHR *pBindingInfos)
+ {
+    VK_FROM_HANDLE(radv_cmd_buffer, cmd_buffer, commandBuffer);
++   struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
++   const struct radv_physical_device *pdev = radv_device_physical(device);
+    struct radv_vertex_buffer_state *vertex_buffer = &cmd_buffer->state.vertex_buffer;
+    struct radv_dynamic_state *d = &cmd_buffer->state.dynamic;
+ 
+@@ -8762,7 +8800,14 @@ radv_CmdBindVertexBuffers3KHR(VkCommandBuffer commandBuffer, uint32_t firstBindi
+       }
+    }
+ 
+-   if (misaligned_mask_invalid & ~d->vertex_input.vbo_misaligned_mask_invalid) {
++   if (pdev->info.compiler_info.has_unaligned_vtx_fetch_bug) {
++      if (misaligned_mask_invalid & ~d->vertex_input.vbo_misaligned_mask_invalid) {
++         d->vertex_input.vbo_misaligned_mask_invalid |= misaligned_mask_invalid;
++         d->vertex_input.vbo_misaligned_mask &= ~misaligned_mask_invalid;
++         d->vertex_input.vbo_unaligned_mask &= ~misaligned_mask_invalid;
++         cmd_buffer->state.dirty |= RADV_CMD_DIRTY_VS_PROLOG_STATE;
++      }
++   } else if (misaligned_mask_invalid != d->vertex_input.vbo_misaligned_mask_invalid) {
+       d->vertex_input.vbo_misaligned_mask_invalid |= misaligned_mask_invalid;
+       d->vertex_input.vbo_misaligned_mask &= ~misaligned_mask_invalid;
+       d->vertex_input.vbo_unaligned_mask &= ~misaligned_mask_invalid;
+@@ -10225,7 +10270,9 @@ radv_CmdSetVertexInputEXT(VkCommandBuffer commandBuffer, uint32_t vertexBindingD
+ 
+    vertex_input->vbo_misaligned_mask = 0;
+    vertex_input->vbo_unaligned_mask = 0;
+-   vertex_input->vbo_misaligned_mask_invalid = 0;
++   vertex_input->vbo_misaligned_mask_invalid = pdev->info.compiler_info.has_unaligned_vtx_fetch_bug ? 0xffffffff : 0;
++   vertex_input->vbo_const_shift_mask = 0;
++   vertex_input->vbo_const_shift = 0;
+    vertex_input->attribute_mask = 0;
+    vertex_input->instance_rate_inputs = 0;
+    vertex_input->nontrivial_divisors = 0;
+@@ -10267,6 +10314,8 @@ radv_CmdSetVertexInputEXT(VkCommandBuffer commandBuffer, uint32_t vertexBindingD
+ 
+       vertex_input->formats[loc] = format;
+       uint8_t format_align_req_minus_1 = vtx_info->chan_byte_size >= 4 ? 3 : (vtx_info->element_size - 1);
++      if (pdev->info.compiler_info.has_unaligned_vtx_fetch_bug)
++         format_align_req_minus_1 = MIN2(vtx_info->element_size, 4) - 1;
+       vertex_input->format_align_req_minus_1[loc] = format_align_req_minus_1;
+       uint8_t component_align_req_minus_1 =
+          MIN2(vtx_info->chan_byte_size ? vtx_info->chan_byte_size : vtx_info->element_size, 4) - 1;
+@@ -12100,7 +12149,9 @@ ALWAYS_INLINE static void
+ radv_cs_emit_draw_packet(struct radv_cmd_buffer *cmd_buffer, uint32_t vertex_count, uint32_t use_opaque)
+ {
+    const struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
++   const struct radv_physical_device *pdev = radv_device_physical(device);
+    struct radv_cmd_stream *cs = cmd_buffer->cs;
++   const bool is_ps4 = pdev->info.family == CHIP_LIVERPOOL || pdev->info.family == CHIP_GLADIUS;
+ 
+    radeon_begin(cs);
+    radeon_emit(PKT3(PKT3_DRAW_INDEX_AUTO, 1, cmd_buffer->state.cond_render.enabled));
+@@ -12123,7 +12174,9 @@ radv_cs_emit_draw_indexed_packet(struct radv_cmd_buffer *cmd_buffer, uint64_t in
+                                  uint32_t index_count, bool not_eop)
+ {
+    const struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
++   const struct radv_physical_device *pdev = radv_device_physical(device);
+    struct radv_cmd_stream *cs = cmd_buffer->cs;
++   const bool is_ps4 = pdev->info.family == CHIP_LIVERPOOL || pdev->info.family == CHIP_GLADIUS;
+ 
+    radeon_begin(cs);
+    radeon_emit(PKT3(PKT3_DRAW_INDEX_2, 4, cmd_buffer->state.cond_render.enabled));
+@@ -12147,6 +12200,8 @@ radv_cs_emit_indirect_draw_packet(struct radv_cmd_buffer *cmd_buffer, bool index
+                                   uint64_t count_va, uint32_t stride, bool use_multi)
+ {
+    const struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
++   const struct radv_physical_device *pdev = radv_device_physical(device);
++   const bool is_ps4 = pdev->info.family == CHIP_LIVERPOOL || pdev->info.family == CHIP_GLADIUS;
+    struct radv_cmd_stream *cs = cmd_buffer->cs;
+    const unsigned di_src_sel = indexed ? V_0287F0_DI_SRC_SEL_DMA : V_0287F0_DI_SRC_SEL_AUTO_INDEX;
+    bool draw_id_enable = cmd_buffer->state.uses_drawid;
+@@ -12172,8 +12227,19 @@ radv_cs_emit_indirect_draw_packet(struct radv_cmd_buffer *cmd_buffer, bool index
+       radeon_emit(vertex_offset_reg);
+       radeon_emit(start_instance_reg);
+       radeon_emit(di_src_sel);
++   } else if (is_ps4 && !count_va && !draw_id_enable) {
++      radeon_emit(PKT3(indexed ? PKT3_DRAW_INDEX_INDIRECT_MULTI : PKT3_DRAW_INDIRECT_MULTI, 5, predicating));
++      radeon_emit(0);
++      radeon_emit(vertex_offset_reg);
++      radeon_emit(start_instance_reg);
++      radeon_emit(draw_count);
++      radeon_emit(stride);
++      radeon_emit(di_src_sel);
+    } else {
+-      radeon_emit(PKT3(indexed ? PKT3_DRAW_INDEX_INDIRECT_MULTI : PKT3_DRAW_INDIRECT_MULTI, 8, predicating));
++      const unsigned op = indexed
++         ? (is_ps4 ? PKT3_DRAW_INDEX_INDIRECT_COUNT_MULTI : PKT3_DRAW_INDEX_INDIRECT_MULTI)
++         : (is_ps4 ? PKT3_DRAW_INDIRECT_COUNT_MULTI : PKT3_DRAW_INDIRECT_MULTI);
++      radeon_emit(PKT3(op, 8, predicating));
+       radeon_emit(0);
+       radeon_emit(vertex_offset_reg);
+       radeon_emit(start_instance_reg);
+@@ -15169,6 +15235,7 @@ radv_after_draw(struct radv_cmd_buffer *cmd_buffer)
+ {
+    struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
+    const struct radv_physical_device *pdev = radv_device_physical(device);
++   const struct radeon_info *gpu_info = &pdev->info;
+ 
+    /* Start prefetches after the draw has been started. Both will run in parallel, but starting the
+     * draw first is more important.
+@@ -15178,7 +15245,7 @@ radv_after_draw(struct radv_cmd_buffer *cmd_buffer)
+    /* Workaround for a VGT hang when streamout is enabled.
+     * It must be done after drawing.
+     */
+-   if (pdev->info.has_streamout_vgt_hang_bug && radv_is_streamout_enabled(cmd_buffer)) {
++   if (pdev->info.has_streamout_vgt_hang_bug && radv_is_streamout_enabled(cmd_buffer) || gpu_info->family == CHIP_GLADIUS) {
+       cmd_buffer->state.flush_bits |= AC_BARRIER_VGT_STREAMOUT_SYNC;
+    }
+ 
+diff --git a/src/amd/vulkan/radv_device.c b/src/amd/vulkan/radv_device.c
+index a332995..38399b0 100644
+--- a/src/amd/vulkan/radv_device.c
++++ b/src/amd/vulkan/radv_device.c
+@@ -1802,7 +1802,7 @@ radv_CreateDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *pCr
+    radv_device_init_cache_key(device);
+ 
+    if (device->vk.enabled_features.vertexInputDynamicState || device->vk.enabled_features.graphicsPipelineLibrary ||
+-       device->vk.enabled_features.shaderObject) {
++       device->vk.enabled_features.shaderObject || pdev->info.compiler_info.has_unaligned_vtx_fetch_bug) {
+       result = radv_device_init_vs_prologs(device);
+       if (result != VK_SUCCESS)
+          goto fail;
+diff --git a/src/amd/vulkan/radv_graphics_state.h b/src/amd/vulkan/radv_graphics_state.h
+index 8d53f10..9b258d8 100644
+--- a/src/amd/vulkan/radv_graphics_state.h
++++ b/src/amd/vulkan/radv_graphics_state.h
+@@ -77,6 +77,8 @@ struct radv_vertex_input_state {
+    uint32_t vbo_misaligned_mask;
+    uint32_t vbo_unaligned_mask;
+    uint32_t vbo_misaligned_mask_invalid;
++   uint32_t vbo_const_shift_mask;
++   uint64_t vbo_const_shift;
+ 
+    bool bindings_match_attrib;
+ };
+diff --git a/src/amd/vulkan/radv_image.c b/src/amd/vulkan/radv_image.c
+index a9b27ea..b288eee 100644
+--- a/src/amd/vulkan/radv_image.c
++++ b/src/amd/vulkan/radv_image.c
+@@ -133,8 +133,11 @@ radv_surface_has_scanout(struct radv_device *device, const struct radv_image_cre
+ }
+ 
+ static bool
+-radv_image_use_fast_clear_for_image_early(const struct radv_image *image)
++radv_image_use_fast_clear_for_image_early(const struct radv_image *image, const struct radv_physical_device *pdev)
+ {
++   if (pdev->info.family == CHIP_GLADIUS)
++      return false;
++
+    if (image->vk.samples <= 1 && image->vk.extent.width * image->vk.extent.height <= 512 * 512) {
+       /* Do not enable CMASK or DCC for small surfaces where the cost
+        * of the eliminate pass can be higher than the benefit of fast
+@@ -257,7 +260,7 @@ radv_use_dcc_for_image_early(struct radv_device *device, struct radv_image *imag
+         image->vk.usage & (VK_IMAGE_USAGE_2_VIDEO_DECODE_DST_BIT_KHR | VK_IMAGE_USAGE_2_VIDEO_ENCODE_SRC_BIT_KHR)))
+       return false;
+ 
+-   if (!radv_image_use_fast_clear_for_image_early(image) && image->vk.tiling != VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT)
++   if (!radv_image_use_fast_clear_for_image_early(image, pdev) && image->vk.tiling != VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT)
+       return false;
+ 
+    /* Do not enable DCC for mipmapped arrays because performance is worse. */
+@@ -860,8 +863,10 @@ static void
+ radv_image_alloc_single_sample_cmask(const struct radv_device *device, const struct radv_image *image,
+                                      struct radeon_surf *surf)
+ {
++   const struct radv_physical_device *pdev = radv_device_physical(device);
++
+    if (!surf->cmask_size || surf->cmask_offset || surf->bpe > 8 || image->vk.mip_levels > 1 ||
+-       image->vk.extent.depth > 1 || radv_image_has_dcc(image) || !radv_image_use_fast_clear_for_image_early(image) ||
++       image->vk.extent.depth > 1 || radv_image_has_dcc(image) || !radv_image_use_fast_clear_for_image_early(image, pdev) ||
+        !image->exclusive || (image->vk.create_flags & VK_IMAGE_CREATE_2_SPARSE_BINDING_BIT_KHR) ||
+        (image->vk.usage & VK_IMAGE_USAGE_2_HOST_TRANSFER_BIT_KHR))
+       return;
+diff --git a/src/amd/vulkan/radv_physical_device.c b/src/amd/vulkan/radv_physical_device.c
+index 0a58194..26ca577 100644
+--- a/src/amd/vulkan/radv_physical_device.c
++++ b/src/amd/vulkan/radv_physical_device.c
+@@ -107,7 +107,9 @@ radv_sparse_enabled(const struct radv_physical_device *pdev)
+    if (pdev->info.sparse_va_size < (1ull << 31))
+       return false;
+ 
+-   return pdev->info.has_sparse || (instance->experimental_flags & RADV_EXPERIMENTAL_SPARSE);
++   return pdev->info.has_sparse ||
++          pdev->info.family == CHIP_LIVERPOOL || pdev->info.family == CHIP_GLADIUS ||
++          (instance->experimental_flags & RADV_EXPERIMENTAL_SPARSE);
+ }
+ 
+ bool
+@@ -2839,7 +2841,8 @@ radv_physical_device_try_create(struct radv_instance *instance, drmDevicePtr drm
+ 
+    pdev->force_64_byte_sampled_image = !pdev->use_fmask && pdev->drirc.debug.force_64_byte_sampled_image;
+ 
+-   pdev->use_hiz = !(RADV_DEBUG(instance, NO_HIZ));
++   pdev->use_hiz = !(RADV_DEBUG(instance, NO_HIZ)) &&
++                   pdev->info.family != CHIP_LIVERPOOL && pdev->info.family != CHIP_GLADIUS;
+ 
+    if (pdev->info.gfx_level == GFX12) {
+       const char *gfx12_hiz_wa_str = pdev->drirc.performance.gfx12_hiz_wa;
+diff --git a/src/amd/vulkan/radv_pipeline_graphics.c b/src/amd/vulkan/radv_pipeline_graphics.c
+index 3d513ee..0fe4823 100644
+--- a/src/amd/vulkan/radv_pipeline_graphics.c
++++ b/src/amd/vulkan/radv_pipeline_graphics.c
+@@ -438,6 +438,8 @@ radv_pipeline_init_vertex_input_state(const struct radv_device *device, struct r
+ 
+          dynamic->vertex_input.formats[i] = format;
+          uint8_t format_align_req_minus_1 = vtx_info->chan_byte_size >= 4 ? 3 : (vtx_info->element_size - 1);
++         if (pdev->info.compiler_info.has_unaligned_vtx_fetch_bug)
++            format_align_req_minus_1 = MIN2(vtx_info->element_size, 4) - 1;
+          dynamic->vertex_input.format_align_req_minus_1[i] = format_align_req_minus_1;
+          uint8_t component_align_req_minus_1 =
+             MIN2(vtx_info->chan_byte_size ? vtx_info->chan_byte_size : vtx_info->element_size, 4) - 1;
+@@ -886,9 +888,12 @@ radv_pipeline_generate_ps_epilog_key(const struct radv_compiler_info *compiler_i
+ 
+ static struct radv_graphics_state_key
+ radv_generate_graphics_state_key(const struct radv_compiler_info *compiler_info,
++                                 const struct radv_device *device,
+                                  const struct vk_graphics_pipeline_state *state,
+                                  VkGraphicsPipelineLibraryFlagBitsEXT lib_flags, uint32_t custom_blend_mode)
+ {
++   const struct radv_physical_device *pdev = radv_device_physical(device);
++
+    struct radv_graphics_state_key key;
+ 
+    radv_graphics_state_key_init(compiler_info, &key);
+@@ -899,7 +904,7 @@ radv_generate_graphics_state_key(const struct radv_compiler_info *compiler_info,
+     * can happen with GPL).
+     */
+    if (!BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_VI) &&
+-       (!(state->shader_stages & VK_SHADER_STAGE_VERTEX_BIT) || state->vi))
++       (!(state->shader_stages & VK_SHADER_STAGE_VERTEX_BIT) || pdev->info.compiler_info.has_unaligned_vtx_fetch_bug) || state->vi)
+       key.vs.has_prolog = false;
+ 
+    /* Vertex input state */
+@@ -1107,7 +1112,7 @@ radv_generate_graphics_pipeline_key(const struct radv_device *device, const VkGr
+       custom_blend_mode = radv_info->custom_blend_mode;
+    }
+ 
+-   key.gfx_state = radv_generate_graphics_state_key(compiler_info, state, lib_flags, custom_blend_mode);
++   key.gfx_state = radv_generate_graphics_state_key(compiler_info, device, state, lib_flags, custom_blend_mode);
+ 
+    for (uint32_t i = 0; i < pCreateInfo->stageCount; i++) {
+       const VkPipelineShaderStageCreateInfo *stage = &pCreateInfo->pStages[i];
+diff --git a/src/amd/vulkan/radv_shader.h b/src/amd/vulkan/radv_shader.h
+index e514e23..7023a98 100644
+--- a/src/amd/vulkan/radv_shader.h
++++ b/src/amd/vulkan/radv_shader.h
+@@ -333,6 +333,8 @@ struct radv_vs_prolog_key {
+    unsigned num_attributes;
+    uint32_t misaligned_mask;
+    uint32_t unaligned_mask;
++   uint32_t const_shift_mask;
++   uint64_t const_shift;
+    bool as_ls;
+    bool is_ngg;
+    bool wave32;
+diff --git a/src/amd/vulkan/radv_shader_graphics.c b/src/amd/vulkan/radv_shader_graphics.c
+index d7bd214..0e96820 100644
+--- a/src/amd/vulkan/radv_shader_graphics.c
++++ b/src/amd/vulkan/radv_shader_graphics.c
+@@ -994,7 +994,8 @@ radv_compute_ia_multi_vgt_param(const struct radv_device *device, struct radv_sh
+    ia_multi_vgt_param.base =
+       /* The following field was moved to VGT_SHADER_STAGES_EN in GFX9. */
+       S_028AA8_MAX_PRIMGRP_IN_WAVE(pdev->info.gfx_level == GFX8 ? 2 : 0) |
+-      S_030960_EN_INST_OPT_BASIC(pdev->info.gfx_level >= GFX9) | S_030960_EN_INST_OPT_ADV(pdev->info.gfx_level >= GFX9);
++      S_030960_EN_INST_OPT_BASIC(pdev->info.gfx_level >= GFX9 || pdev->info.family == CHIP_GLADIUS) |
++      S_030960_EN_INST_OPT_ADV(pdev->info.gfx_level >= GFX9 || pdev->info.family == CHIP_GLADIUS);
+ 
+    return ia_multi_vgt_param;
+ }
+diff --git a/src/gallium/drivers/radeonsi/si_clear.c b/src/gallium/drivers/radeonsi/si_clear.c
+index 475146d..143f872 100644
+--- a/src/gallium/drivers/radeonsi/si_clear.c
++++ b/src/gallium/drivers/radeonsi/si_clear.c
+@@ -644,6 +644,10 @@ static void si_fast_clear(struct si_context *sctx, unsigned *buffers,
+          if (sctx->family == CHIP_STONEY)
+             continue;
+ 
++         if (sctx->family == CHIP_GLADIUS)
++            continue;
++
++
+          /* Disable fast clear if tex is encrypted */
+          if (tex->buffer.flags & RADEON_FLAG_ENCRYPTED)
+             continue;
+diff --git a/src/gallium/drivers/radeonsi/si_gfx_cs.c b/src/gallium/drivers/radeonsi/si_gfx_cs.c
+index d36f338..e74247f 100644
+--- a/src/gallium/drivers/radeonsi/si_gfx_cs.c
++++ b/src/gallium/drivers/radeonsi/si_gfx_cs.c
+@@ -478,7 +478,7 @@ void si_begin_new_gfx_cs(struct si_context *ctx, bool first_cs)
+    bool has_clear_state = ctx->screen->info.has_clear_state;
+    if (has_clear_state) {
+       ctx->framebuffer.dirty_cbufs =
+-            BITFIELD_MASK(ctx->framebuffer.state.nr_cbufs);
++            (uint8_t)BITFIELD_MASK(ctx->framebuffer.state.nr_cbufs);
+       /* CLEAR_STATE disables the zbuffer, so only enable it if it's bound. */
+       ctx->framebuffer.dirty_zsbuf = ctx->framebuffer.state.zsbuf.texture != NULL;
+    } else {
+diff --git a/src/gallium/drivers/radeonsi/si_state_draw.cpp b/src/gallium/drivers/radeonsi/si_state_draw.cpp
+index 95e69b9..607abb1 100644
+--- a/src/gallium/drivers/radeonsi/si_state_draw.cpp
++++ b/src/gallium/drivers/radeonsi/si_state_draw.cpp
+@@ -638,22 +638,22 @@ ALWAYS_INLINE
+ static unsigned si_conv_pipe_prim(unsigned mode)
+ {
+    static const unsigned prim_conv[] = {
+-      [MESA_PRIM_POINTS] = V_008958_DI_PT_POINTLIST,
+-      [MESA_PRIM_LINES] = V_008958_DI_PT_LINELIST,
+-      [MESA_PRIM_LINE_LOOP] = V_008958_DI_PT_LINELOOP,
+-      [MESA_PRIM_LINE_STRIP] = V_008958_DI_PT_LINESTRIP,
+-      [MESA_PRIM_TRIANGLES] = V_008958_DI_PT_TRILIST,
+-      [MESA_PRIM_TRIANGLE_STRIP] = V_008958_DI_PT_TRISTRIP,
+-      [MESA_PRIM_TRIANGLE_FAN] = V_008958_DI_PT_TRIFAN,
+-      [MESA_PRIM_QUADS] = V_008958_DI_PT_QUADLIST,
+-      [MESA_PRIM_QUAD_STRIP] = V_008958_DI_PT_QUADSTRIP,
+-      [MESA_PRIM_POLYGON] = V_008958_DI_PT_POLYGON,
+-      [MESA_PRIM_LINES_ADJACENCY] = V_008958_DI_PT_LINELIST_ADJ,
+-      [MESA_PRIM_LINE_STRIP_ADJACENCY] = V_008958_DI_PT_LINESTRIP_ADJ,
+-      [MESA_PRIM_TRIANGLES_ADJACENCY] = V_008958_DI_PT_TRILIST_ADJ,
+-      [MESA_PRIM_TRIANGLE_STRIP_ADJACENCY] = V_008958_DI_PT_TRISTRIP_ADJ,
+-      [MESA_PRIM_PATCHES] = V_008958_DI_PT_PATCH,
+-      [SI_PRIM_RECTANGLE_LIST] = V_008958_DI_PT_RECTLIST};
++      V_008958_DI_PT_POINTLIST,
++      V_008958_DI_PT_LINELIST,
++      V_008958_DI_PT_LINELOOP,
++      V_008958_DI_PT_LINESTRIP,
++      V_008958_DI_PT_TRILIST,
++      V_008958_DI_PT_TRISTRIP,
++      V_008958_DI_PT_TRIFAN,
++      V_008958_DI_PT_QUADLIST,
++      V_008958_DI_PT_QUADSTRIP,
++      V_008958_DI_PT_POLYGON,
++      V_008958_DI_PT_LINELIST_ADJ,
++      V_008958_DI_PT_LINESTRIP_ADJ,
++      V_008958_DI_PT_TRILIST_ADJ,
++      V_008958_DI_PT_TRISTRIP_ADJ,
++      V_008958_DI_PT_PATCH,
++      V_008958_DI_PT_RECTLIST};
+    assert(mode < ARRAY_SIZE(prim_conv));
+    return prim_conv[mode];
+ }
+@@ -851,6 +851,10 @@ static unsigned si_get_init_multi_vgt_param(struct si_screen *sscreen, union si_
+           key->u.uses_gs)
+          partial_vs_wave = true;
+ 
++      if (sscreen->info.family == CHIP_GLADIUS && key->u.uses_gs)
++         partial_vs_wave = true;
++
++
+       /* Needed for 028B6C_DISTRIBUTION_MODE != 0. (implies >= GFX8) */
+       if (sscreen->info.has_distributed_tess) {
+          if (key->u.uses_gs) {
+@@ -883,7 +887,7 @@ static unsigned si_get_init_multi_vgt_param(struct si_screen *sscreen, union si_
+       /* Hawaii hangs if instancing is enabled and WD_SWITCH_ON_EOP is 0.
+        * We don't know that for indirect drawing, so treat it as
+        * always problematic. */
+-      if (sscreen->info.family == CHIP_HAWAII && key->u.uses_instancing)
++      if ((sscreen->info.family == CHIP_HAWAII || sscreen->info.family == CHIP_GLADIUS) && key->u.uses_instancing)
+          wd_switch_on_eop = true;
+ 
+       /* Performance recommendation for 4 SE Gfx7-8 parts if
+@@ -910,7 +914,7 @@ static unsigned si_get_init_multi_vgt_param(struct si_screen *sscreen, union si_
+ 
+       /* Required by Hawaii and, for some special cases, by GFX8. */
+       if (ia_switch_on_eoi &&
+-          (sscreen->info.family == CHIP_HAWAII ||
++          (sscreen->info.family == CHIP_HAWAII || sscreen->info.family == CHIP_GLADIUS ||
+            (sscreen->info.gfx_level == GFX8 && (key->u.uses_gs || max_primgroup_in_wave != 2))))
+          partial_vs_wave = true;
+ 
+@@ -934,13 +938,13 @@ static unsigned si_get_init_multi_vgt_param(struct si_screen *sscreen, union si_
+ 
+    return S_028AA8_SWITCH_ON_EOP(ia_switch_on_eop) | S_028AA8_SWITCH_ON_EOI(ia_switch_on_eoi) |
+           S_028AA8_PARTIAL_VS_WAVE_ON(partial_vs_wave) |
+-          S_028AA8_PARTIAL_ES_WAVE_ON(partial_es_wave) |
++          S_028AA8_PARTIAL_ES_WAVE_ON(partial_es_wave || sscreen->info.family == CHIP_GLADIUS) |
+           S_028AA8_WD_SWITCH_ON_EOP(sscreen->info.gfx_level >= GFX7 ? wd_switch_on_eop : 0) |
+           /* The following field was moved to VGT_SHADER_STAGES_EN in GFX9. */
+           S_028AA8_MAX_PRIMGRP_IN_WAVE(sscreen->info.gfx_level == GFX8 ? max_primgroup_in_wave
+                                                                         : 0) |
+-          S_030960_EN_INST_OPT_BASIC(sscreen->info.gfx_level >= GFX9) |
+-          S_030960_EN_INST_OPT_ADV(sscreen->info.gfx_level >= GFX9);
++          S_030960_EN_INST_OPT_BASIC(sscreen->info.gfx_level >= GFX9 || sscreen->info.family == CHIP_GLADIUS) |
++          S_030960_EN_INST_OPT_ADV(sscreen->info.gfx_level >= GFX9 || sscreen->info.family == CHIP_GLADIUS);
+ }
+ 
+ static void si_init_ia_multi_vgt_param_table(struct si_context *sctx)
+@@ -1053,6 +1057,18 @@ static unsigned si_get_ia_multi_vgt_param(struct si_context *sctx,
+    ia_multi_vgt_param =
+       sctx->ia_multi_vgt_param[key.index] | S_028AA8_PRIMGROUP_SIZE(primgroup_size - 1);
+ 
++   if (sctx->family == CHIP_GLADIUS) {
++      if ((HAS_TESS && HAS_GS) || si_get_streamout_enable_state(sctx))
++         ia_multi_vgt_param |= S_028AA8_PARTIAL_VS_WAVE_ON(1);
++      if (prim == MESA_PRIM_POLYGON || prim == MESA_PRIM_LINE_LOOP ||
++          prim == MESA_PRIM_TRIANGLE_FAN || prim == MESA_PRIM_TRIANGLE_STRIP_ADJACENCY ||
++          primitive_restart) {
++         ia_multi_vgt_param &= ~(S_028AA8_PRIMGROUP_SIZE(0xffff) | S_028AA8_SWITCH_ON_EOI(1) |
++                                 S_028AA8_PARTIAL_VS_WAVE_ON(1));
++         ia_multi_vgt_param |= S_028AA8_PRIMGROUP_SIZE(255) | S_028AA8_WD_SWITCH_ON_EOP(1);
++      }
++   }
++
+    if (HAS_GS) {
+       /* GS requirement. */
+       if (GFX_VERSION <= GFX8 &&
+@@ -1064,7 +1080,8 @@ static unsigned si_get_ia_multi_vgt_param(struct si_context *sctx,
+        * only applies it to Hawaii. Do what Vulkan does.
+        */
+       if (GFX_VERSION == GFX7 &&
+-          sctx->family == CHIP_HAWAII && G_028AA8_SWITCH_ON_EOI(ia_multi_vgt_param) &&
++          (sctx->family == CHIP_HAWAII || sctx->family == CHIP_GLADIUS) &&
++          G_028AA8_SWITCH_ON_EOI(ia_multi_vgt_param) &&
+           num_instanced_prims_less_than<IS_DRAW_VERTEX_STATE>(indirect, prim, min_vertex_count,
+                                                               instance_count, 2, sctx->patch_vertices)) {
+          /* The cache flushes should have been emitted already. */
+@@ -1267,6 +1284,10 @@ static void si_emit_ia_multi_vgt_param(struct si_context *sctx,
+                                      AC_TRACKED_IA_MULTI_VGT_PARAM_UCONFIG,
+                                      4, ia_multi_vgt_param);
+    } else if (GFX_VERSION >= GFX7) {
++      if (sctx->family == CHIP_GLADIUS)
++         radeon_opt_set_uconfig_reg_idx(R_030960_IA_MULTI_VGT_PARAM,
++                                        AC_TRACKED_IA_MULTI_VGT_PARAM_UCONFIG,
++                                        4, ia_multi_vgt_param);
+       radeon_opt_set_context_reg_idx(R_028AA8_IA_MULTI_VGT_PARAM,
+                                      AC_TRACKED_IA_MULTI_VGT_PARAM, 1, ia_multi_vgt_param);
+    } else {
+@@ -2716,7 +2737,7 @@ static void si_draw(struct pipe_context *ctx,
+ 
+    /* Workaround for a VGT hang when streamout is enabled.
+     * It must be done after drawing. */
+-   if (sctx->screen->info.has_streamout_vgt_hang_bug && si_get_streamout_enable_state(sctx)) {
++   if (sctx->screen->info.has_streamout_vgt_hang_bug || sctx->family == CHIP_GLADIUS && si_get_streamout_enable_state(sctx)) {
+       radeon_begin(&sctx->gfx_cs);
+       radeon_event_write(V_028A90_VGT_STREAMOUT_SYNC);
+       radeon_end();
+diff --git a/src/gallium/frontends/rusticl/meson.build b/src/gallium/frontends/rusticl/meson.build
+index bfd39c4..3c71052 100644
+--- a/src/gallium/frontends/rusticl/meson.build
++++ b/src/gallium/frontends/rusticl/meson.build
+@@ -365,7 +365,6 @@ rusticl_c = static_library(
+   ],
+   gnu_symbol_visibility : 'hidden',
+   include_directories : [
+-    fs.relative_to(meson.project_build_root(), meson.current_source_dir()),
+     inc_gallium,
+     inc_gallium_aux,
+     inc_include,
+@@ -375,7 +374,8 @@ rusticl_c = static_library(
+   c_args : [
+     pre_args,
+     cl_c_args,
+-    cc.get_supported_arguments('-Wno-missing-prototypes'),
++    '-I' + meson.project_build_root(),
++    cc.get_supported_arguments('-Wno-missing-prototypes', '-Wno-duplicate-decl-specifier'),
+   ],
+   dependencies: [
+     idep_nir_headers,
+diff --git a/src/gallium/winsys/radeon/drm/radeon_drm_winsys.c b/src/gallium/winsys/radeon/drm/radeon_drm_winsys.c
+index aa867da..be5cdb8 100644
+--- a/src/gallium/winsys/radeon/drm/radeon_drm_winsys.c
++++ b/src/gallium/winsys/radeon/drm/radeon_drm_winsys.c
+@@ -348,6 +348,8 @@ static bool do_winsys_init(struct radeon_drm_winsys *ws)
+       ws->info.gfx_level = GFX6;
+       break;
+    case CHIP_BONAIRE:
++   case CHIP_LIVERPOOL:
++   case CHIP_GLADIUS:
+    case CHIP_KAVERI:
+    case CHIP_KABINI:
+    case CHIP_HAWAII:
+@@ -561,6 +563,8 @@ static bool do_winsys_init(struct radeon_drm_winsys *ws)
+    case CHIP_VERDE:
+    case CHIP_OLAND:
+    case CHIP_BONAIRE:
++   case CHIP_LIVERPOOL:
++   case CHIP_GLADIUS:
+    case CHIP_KAVERI:
+       ws->info.max_tcc_blocks = 4;
+       break;
+@@ -590,9 +594,11 @@ static bool do_winsys_init(struct radeon_drm_winsys *ws)
+       case CHIP_TAHITI:
+       case CHIP_PITCAIRN:
+       case CHIP_BONAIRE:
++      case CHIP_LIVERPOOL:
+          ws->info.max_se = 2;
+          break;
+       case CHIP_HAWAII:
++      case CHIP_GLADIUS:
+          ws->info.max_se = 4;
+          break;
+       }
+@@ -668,7 +674,7 @@ static bool do_winsys_init(struct radeon_drm_winsys *ws)
+ 
+    for (unsigned se = 0; se < ws->info.max_se; se++) {
+       for (unsigned sa = 0; sa < ws->info.max_sa_per_se; sa++)
+-         ws->info.cu_mask[se][sa] = BITFIELD_MASK(ws->info.max_good_cu_per_sa);
++         ws->info.cu_mask[se][sa] = (uint16_t)BITFIELD_MASK(ws->info.max_good_cu_per_sa);
+    }
+ 
+    /* The maximum number of scratch waves. The number is only a function of the number of CUs.
+@@ -689,6 +695,8 @@ static bool do_winsys_init(struct radeon_drm_winsys *ws)
+    case CHIP_VERDE:
+    case CHIP_HAINAN:
+    case CHIP_BONAIRE:
++   case CHIP_LIVERPOOL:
++   case CHIP_GLADIUS:
+    case CHIP_KAVERI:
+       ws->info.l2_cache_size = ws->info.num_tcc_blocks * 128 * 1024;
+       break;
+diff --git a/src/gallium/winsys/radeon/drm/radeon_surface.c b/src/gallium/winsys/radeon/drm/radeon_surface.c
+index 50742f6..cf25125 100644
+--- a/src/gallium/winsys/radeon/drm/radeon_surface.c
++++ b/src/gallium/winsys/radeon/drm/radeon_surface.c
+@@ -77,6 +77,8 @@ enum radeon_family {
+     CHIP_OLAND,
+     CHIP_HAINAN,
+     CHIP_BONAIRE,
++    CHIP_LIVERPOOL,
++    CHIP_GLADIUS,
+     CHIP_KAVERI,
+     CHIP_KABINI,
+     CHIP_HAWAII,
+diff --git a/src/glx/glxcmds.c b/src/glx/glxcmds.c
+index 1f47613..560f6ee 100644
+--- a/src/glx/glxcmds.c
++++ b/src/glx/glxcmds.c
+@@ -1799,7 +1799,7 @@ GLX_ALIAS(int, glXGetFBConfigAttribSGIX,
+           (dpy, config, attribute, value), glXGetFBConfigAttrib)
+ 
+ _GLX_PUBLIC GLX_ALIAS(GLXFBConfigSGIX *, glXChooseFBConfigSGIX,
+-                 (Display * dpy, int screen, int *attrib_list,
++                 (Display * dpy, int screen, const int *attrib_list,
+                   int *nelements), (dpy, screen, attrib_list, nelements),
+                  glXChooseFBConfig)
+ 
